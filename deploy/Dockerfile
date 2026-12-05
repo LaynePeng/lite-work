@@ -46,8 +46,11 @@ COPY litework ./litework
 # 不 COPY skills 则容器内技能列表为空（_builtin_skills_dir() 候选 /app/skills）
 COPY skills ./skills
 # 先锁 playwright（与基底镜像同版本），再装本包：其 playwright>=1.40 约束
-# 已被满足，pip 不会拉别的版本
-RUN pip install --no-cache-dir "playwright==${PLAYWRIGHT_VERSION}" .
+# 已被满足，pip 不会拉别的版本。
+# --break-system-packages：上面的 apt 会把 python3.12 升到带 EXTERNALLY-MANAGED
+# 标记的版本（PEP 668），pip 会拒绝写入系统环境。容器内的系统环境就是这个镜像的
+# 运行环境，没有「破坏宿主 Python」的风险（v2.2.2 发版踩过）。
+RUN pip install --no-cache-dir --break-system-packages "playwright==${PLAYWRIGHT_VERSION}" .
 
 COPY --from=web /build/dist /opt/lite-work/web-dist
 COPY deploy/docker-entrypoint.sh /usr/local/bin/lite-work-entrypoint

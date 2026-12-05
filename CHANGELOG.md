@@ -2,6 +2,20 @@
 
 所有显著变更记录在此。格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [未发布]
+
+### 修复（容器镜像构建在 PEP 668 上失败）
+
+发布流水线的 `Build container image` 两个架构都挂在同一处：`RUN pip install ...
+playwright .` 报 `externally-managed-environment`。根因是 Dockerfile 里先跑的 apt
+安装把镜像自带的 `python3.12` 从 `3.12.3-1ubuntu0.17` 覆盖成 `-1ubuntu0.18`，新版
+开始带 `/usr/lib/python3.12/EXTERNALLY-MANAGED` 标记，pip 据此拒绝写入系统环境
+（PEP 668）。属于基底镜像的包漂移，代码没变过——v2.2.1 同一步是成功的。
+
+改为 `pip install --break-system-packages`：容器里这个「系统环境」就是镜像自身的
+运行环境，不存在污染宿主 Python 的问题，比引入 venv 少一层路径改写
+（`lite-work` 入口脚本与 `LITEWORK_WEB_DIST` 都不用动）。
+
 ## [2.2.2]
 
 ### 新增（输出量档位：精简 / 标准）
