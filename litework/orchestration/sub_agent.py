@@ -391,6 +391,10 @@ class SubAgentRunner:
             nonlocal _last_stream_flush
             if parent_bus is None:
                 return
+            # 只转发正文：思考增量（channel=thinking）是模型内部过程，
+            # 铺进「实时输出」只会把有用的进度信息淹掉。
+            if (payload or {}).get("channel") == "thinking":
+                return
             chunk = (payload or {}).get("chunk", "")
             if not chunk:
                 return

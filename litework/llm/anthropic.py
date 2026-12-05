@@ -321,18 +321,19 @@ class AnthropicAdapter(BaseLLMAdapter):
                         if events:
                             if due and meter is not None:
                                 await events.emit("llm:progress", meter.progress())
-                            await events.emit("llm:stream", {"chunk": text})
+                            await events.emit("llm:stream", {"chunk": text, "channel": "content"})
                     elif delta.get("type") == "thinking_delta":
                         # 扩展思考：只流式转发给 UI（与 OpenAI 兼容适配器的思考
                         # 通道一致），不并入最终 content——CoT 混进 assistant
-                        # 消息会污染落盘历史与回传上下文。
+                        # 消息会污染落盘历史与回传上下文。channel=thinking 让
+                        # 前端把思考与正文分开（默认不铺进对话气泡）。
                         thinking = delta.get("thinking", "")
                         thinking_text += thinking
                         due = meter.feed(thinking) if meter is not None else False
                         if events:
                             if due and meter is not None:
                                 await events.emit("llm:progress", meter.progress())
-                            await events.emit("llm:stream", {"chunk": thinking})
+                            await events.emit("llm:stream", {"chunk": thinking, "channel": "thinking"})
                     elif delta.get("type") == "input_json_delta" and current_tool:
                         current_tool.arguments += delta.get("partial_json", "")
                 elif ev_type == "content_block_stop":

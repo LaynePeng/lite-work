@@ -499,6 +499,114 @@ describe("ChatView", () => {
     expect(screen.queryByText("结果")).not.toBeInTheDocument();
   });
 
+  // ---------------------------------------------------------------- 输出量档位（精简）
+
+  it("精简档：工具活动压成一行「在做什么」，点开才出现明细", async () => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <ChatView {...baseProps} messages={makeMsgs()} streaming={null} mode="concise" />
+    );
+    // 不再逐条出命令卡，只有一行摘要
+    expect(container.querySelectorAll(".tool-card").length).toBe(0);
+    const line = container.querySelector(".tool-activity-line") as HTMLElement;
+    expect(line).toBeTruthy();
+    expect(line.textContent).toContain("1 个工具");
+    expect(line.textContent).toContain("exec×1");
+    // 最终回答照常展示
+    expect(screen.getByText(/读取完成，共 20 行。/)).toBeInTheDocument();
+    // 点开这一行 → 明细里出现工具活动与工具卡（且明细内部仍是收起态）
+    await user.click(line);
+    const detail = container.querySelector(".tool-line-detail") as HTMLElement;
+    expect(detail).toBeTruthy();
+    // 明细里有工具卡（名称在 .tool-name 里），但内部仍是收起态
+    expect(detail.querySelector(".tool-card .tool-name")?.textContent).toBe("execute_command");
+    expect(within(detail).queryByText("参数")).not.toBeInTheDocument();
+  });
+
+  it("精简档：运行中的工具显示「正在<动词> <目标>」", () => {
+    const msgs = [{ role: "user", content: "跑测试" }] as unknown as Msg[];
+    const { container } = render(
+      <ChatView
+        {...baseProps}
+        messages={msgs}
+        streaming={{ items: [{ type: "activity", id: "a1", tools: [{ id: "t1", name: "execute_command", args: { command: "pytest -q" }, status: "running" }] }], turn: 1 }}
+        mode="concise"
+      />
+    );
+    const line = container.querySelector(".tool-activity-line") as HTMLElement;
+    expect(line.className).toContain("running");
+    expect(line.textContent).toContain("正在运行 pytest -q");
+  });
+
+  it("精简档：异常工具仍独立成卡并自动展开（安全阀）", () => {
+    const msgs = [
+      { role: "user", content: "跑测试" },
+      {
+        role: "assistant", content: null,
+        tool_calls: [{
+          id: "call_e", type: "function",
+          function: { name: "execute_command", arguments: '{"command":"pytest -q"}' },
+        }],
+      },
+      { role: "tool", name: "execute_command", tool_call_id: "call_e", content: "[Error] 1 failed" },
+    ] as unknown as Msg[];
+    const { container } = render(
+      <ChatView {...baseProps} messages={msgs} streaming={null} mode="concise" />
+    );
+    const card = container.querySelector(".tool-card") as HTMLElement;
+    expect(card).toBeTruthy();
+    expect(card.className).toContain("tool-card-important");
+    // 异常默认展开 → 参数/结果可见，不必再点
+    expect(within(card).getByText("参数")).toBeInTheDocument();
+  });
+
+  it("精简档：中间叙述（过场白）收成一行，点开才看全文", async () => {
+    const user = userEvent.setup();
+    const msgs = [
+      { role: "user", content: "修一下 bug" },
+      {
+        role: "assistant", content: "我先看一下相关文件，然后定位问题。",
+        tool_calls: [{ id: "c_r", type: "function", function: { name: "read_file", arguments: '{"filePath":"a.py"}' } }],
+      },
+      { role: "tool", name: "read_file", tool_call_id: "c_r", content: "def f(): pass" },
+      {
+        role: "assistant", content: "看完了，接下来跑测试确认。",
+        tool_calls: [{ id: "c_x", type: "function", function: { name: "execute_command", arguments: '{"command":"pytest -q"}' } }],
+      },
+      { role: "tool", name: "execute_command", tool_call_id: "c_x", content: "[Command OK] 3 passed" },
+      { role: "assistant", content: "已修复：a.py 的空实现。" },
+    ] as unknown as Msg[];
+    const { container } = render(
+      <ChatView {...baseProps} messages={msgs} streaming={null} mode="concise" />
+    );
+    // 过场白不再是气泡：两段合成一行，且只有这一行
+    expect(container.querySelectorAll(".narration-line").length).toBe(1);
+    expect(screen.queryByText("我先看一下相关文件，然后定位问题。")).not.toBeInTheDocument();
+    const line = container.querySelector(".narration-line") as HTMLElement;
+    expect(line.textContent).toContain("过程说明 2 段");
+    expect(line.textContent).toContain("我先看一下相关文件");
+    // 最终回答（后面没有工具）照常完整显示
+    expect(screen.getByText("已修复：a.py 的空实现。")).toBeInTheDocument();
+    // 点开这一行 → 两段全文都在
+    await user.click(line);
+    const detail = container.querySelector(".narration-detail") as HTMLElement;
+    expect(detail).toBeTruthy();
+    expect(within(detail).getByText("我先看一下相关文件，然后定位问题。")).toBeInTheDocument();
+    expect(within(detail).getByText("看完了，接下来跑测试确认。")).toBeInTheDocument();
+  });
+
+  it("精简档：没有后续工具的中间文本不当过场白（可能本身就是回答）", () => {
+    const msgs = [
+      { role: "user", content: "解释一下" },
+      { role: "assistant", content: "这段代码做三件事：读、改、写。" },
+    ] as unknown as Msg[];
+    const { container } = render(
+      <ChatView {...baseProps} messages={msgs} streaming={null} mode="concise" />
+    );
+    expect(container.querySelector(".narration-line")).toBeNull();
+    expect(screen.getByText("这段代码做三件事：读、改、写。")).toBeInTheDocument();
+  });
+
   it("工具卡片点击头部可折叠/展开参数", async () => {
     const user = userEvent.setup();
     render(

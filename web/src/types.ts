@@ -232,7 +232,7 @@ export interface AppConfig {
    * `sidebarTab` 用宽松 string，取值合法性由前端校验（isSidebarTab）。
    * `theme`：UI 主题（classic 深色 / swiss 瑞士纸白），合法性由前端校验。
    */
-  ui_prefs?: { sidebar?: number; toolPanel?: number; sidebarTab?: string; theme?: string };
+  ui_prefs?: { sidebar?: number; toolPanel?: number; sidebarTab?: string; theme?: string; outputMode?: string };
   // 多智能体配置（docs/multi-agent-design.md §3）
   max_parallel_agents?: number;
   agent_total_limit?: number;
@@ -463,7 +463,7 @@ export type SseConnState = "idle" | "connecting" | "connected" | "reconnecting" 
 
 export type SSEEvent =
   | { type: "message:added"; data: { message: Msg } }
-  | { type: "llm:stream"; data: { chunk: string } }
+  | { type: "llm:stream"; data: { chunk: string; channel?: string } }
   | { type: "llm:progress"; data: LiveSpeedStats }
   | { type: "llm:turn_start"; data: { turn: number } }
   | { type: "llm:retry"; data: { attempt: number; max_retries: number; reason: string; wait: number } }

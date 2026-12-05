@@ -19,6 +19,7 @@ import { useResizable } from "./hooks/useResizable";
 import { useWatchNotifications, type WatchNotification } from "./hooks/useWatchNotifications";
 import type { ApprovalDraft, JudgeOpinion, AgentInfo, AppConfig, BackgroundTaskInfo, ChatSessionState, CollabMode, ComposerDraft, ContextStats, ContextTaskStats, CoreLostInfo, LLMConfig, LLMProviderMeta, MCPServerStatus, Msg, PendingApprovalInfo, QueuedTaskInfo, ServerStatus, SessionInfo, SessionModel, SseConnState, SubAgentProgress, SubAgentStep, TabItem, ToolCardInfo, WorkItem } from "./types";
 import { baseName } from "./lib/path";
+import { DEFAULT_OUTPUT_MODE, isOutputMode, isThinkingChunk, type OutputMode } from "./lib/outputMode";
 import { isTextLikePath, resolveOpenTarget } from "./lib/fileOpen";
 import { apiUrl, authHeaders, isElectron, UNAUTHORIZED_EVENT } from "./lib/connection";
 import { connectEventStream, SSE_CLOSED, type EventStream } from "./lib/sse";
@@ -96,7 +97,7 @@ const isSidebarTab = (v: unknown): v is SidebarTab =>
 // 不存 localStorage——桌面端 Core 每次启动端口随机（--port 0），渲染层 origin 随之
 // 变化，localStorage 按 origin 隔离会读不回（「改了、重开又变回去」）。localStorage
 // 只保留两类**非配置**用途：输入历史（数据）与跨整页重载的一次性意图（本文件两个 KEY）。
-type UiPrefs = { sidebar?: number; toolPanel?: number; sidebarTab?: SidebarTab; theme?: UiTheme };
+type UiPrefs = { sidebar?: number; toolPanel?: number; sidebarTab?: SidebarTab; theme?: UiTheme; outputMode?: OutputMode };
 
 export const UI_THEMES = ["classic", "swiss", "neubrutalism", "bauhaus"] as const;
 export type UiTheme = (typeof UI_THEMES)[number];
@@ -407,6 +408,8 @@ export default function App() {
   const prefsHydratedRef = useRef(false);
   const [prefsReady, setPrefsReady] = useState(false);
   const [theme, setThemeState] = useState<UiTheme>("classic");
+  // 输出量档位（精简 / 标准）：默认精简，跟主题一样存后端 ui_prefs
+  const [outputMode, setOutputModeState] = useState<OutputMode>(DEFAULT_OUTPUT_MODE);
   const persistPrefs = useCallback((patch: Partial<UiPrefs>) => {
     const next: UiPrefs = { ...prefsRef.current, ...patch };
     // 显式传 undefined = 清除该键（双击分隔条重置回默认）
@@ -421,6 +424,11 @@ export default function App() {
     applyTheme(t);
     persistPrefs({ theme: t });
   }, [persistPrefs]);
+  const setOutputMode = useCallback((m: OutputMode) => {
+    setOutputModeState(m);
+    persistPrefs({ outputMode: m });
+  }, [persistPrefs]);
+
   // 侧栏页签也是配置：变化即写后端（hydrate 前不写；与已存值相同则不重写）
   useEffect(() => {
     if (!prefsReady || prefsRef.current.sidebarTab === sidebarTab) return;
@@ -835,8 +843,10 @@ export default function App() {
             toolPanel: typeof raw.toolPanel === "number" ? raw.toolPanel : undefined,
             sidebarTab: isSidebarTab(raw.sidebarTab) ? raw.sidebarTab : undefined,
             theme: isUiTheme(raw.theme) ? raw.theme : undefined,
+            outputMode: isOutputMode(raw.outputMode) ? raw.outputMode : undefined,
           };
           if (prefsRef.current.sidebarTab) setSidebarTab(prefsRef.current.sidebarTab);
+          if (prefsRef.current.outputMode) setOutputModeState(prefsRef.current.outputMode);
           if (prefsRef.current.theme) {
             setThemeState(prefsRef.current.theme);
             applyTheme(prefsRef.current.theme);
@@ -2066,6 +2076,10 @@ export default function App() {
 
       switch (ev.type) {
         case "llm:stream": {
+          // 思考增量（channel=thinking：reasoning_content / thinking_delta）不进气泡。
+          // 它是模型内部过程，一片片铺进对话只会把「要我做什么」淹掉；
+          // 正文到达前，界面上已有「思考中…」占位提示。
+          if (isThinkingChunk(ev.data.channel)) break;
           // SSE chunk 的到达速度高于 React state 提交速度。必须从 ref 读取
           // 已累积内容，否则连续 chunk 会基于旧 state 互相覆盖并缺字。
           const cur = streamingRefs.current.get(sid) ?? getChat(sid).streaming ?? { items: [] };
@@ -3827,6 +3841,8 @@ export default function App() {
         onWorktreeDiscard={() => activeSessionId && void handleWorktreeDiscard(activeSessionId)}
         foldTurns={uiConfig?.chat_fold_turns}
         foldMessages={uiConfig?.chat_fold_messages}
+        outputMode={outputMode}
+        onOutputModeChange={setOutputMode}
         onQueueRemove={(idx) => {
           const sid = activeSessionId;
           if (!sid) return;
@@ -4083,6 +4099,7 @@ export default function App() {
               onWorktreeDiscard={() => activeSessionId && void handleWorktreeDiscard(activeSessionId)}
               foldTurns={uiConfig?.chat_fold_turns}
               foldMessages={uiConfig?.chat_fold_messages}
+              mode={outputMode}
               onStickChange={handleStickChange}
             />
             <QuestionBar
@@ -4133,6 +4150,8 @@ export default function App() {
               onSessionModelChange={handleSessionModelChange}
               reasoningEffort={activeSessionId ? (currentChat.reasoningEffort ?? "") : (activeTabId ? draftReasoning[activeTabId] ?? "" : "")}
               onReasoningEffortChange={handleReasoningEffortChange}
+              outputMode={outputMode}
+              onOutputModeChange={setOutputMode}
               tabCount={tabs.length}
               scrolledUp={chatScrolledUp}
               stopArmed={escStopArmed}

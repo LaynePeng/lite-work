@@ -80,6 +80,26 @@ async def test_openai_reasoning_content_streamed():
     assert chunks == ["思考中…", "答案"]
 
 
+async def test_openai_reasoning_stream_tagged_with_channel():
+    """思考与正文分 channel 下发：UI 才能把 CoT 挡在对话气泡外。
+
+    回归背景：此前两者都是 {"chunk": ...} 无法区分，前端只能全部当助手发言
+    铺进气泡，于是推理模型一开口就是一大片内心独白。
+    """
+    def handler(request):
+        return httpx.Response(200, content=_sse([
+            {"choices": [{"delta": {"reasoning_content": "先想"}}]},
+            {"choices": [{"delta": {"content": "答案"}}]},
+        ]), headers={"content-type": "text/event-stream"})
+
+    bus = TypedEventBus(strict=True)
+    seen: list = []
+    bus.on("llm:stream", lambda p: seen.append((p["chunk"], p.get("channel"))))
+    adapter = _openai_adapter(handler)
+    await adapter.chat_stream([Message(role="user", content="hi")], [], bus)
+    assert seen == [("先想", "thinking"), ("答案", "content")]
+
+
 async def test_openai_reasoning_with_tool_calls_keeps_content_clean():
     """思考 + 工具调用：正文保持为空，CoT 不混入 assistant 消息（deepseek v4.x 实测场景）。"""
     args_json = '{"query": "鞋"}'
@@ -275,6 +295,28 @@ async def test_anthropic_stream_text_thinking_and_tool_use():
     # usage：message_start 的 input/cache_read + message_delta 的 output 覆盖
     assert usage == {"prompt_tokens": 80, "completion_tokens": 12,
                      "prompt_cache_hit_tokens": 40}
+
+
+async def test_anthropic_thinking_stream_tagged_with_channel():
+    """Anthropic 扩展思考同样按 channel=thinking 下发（与 OpenAI 兼容一致）。"""
+    def handler(request):
+        return httpx.Response(200, content=_anthropic_sse([
+            {"type": "message_start", "message": {"usage": {
+                "input_tokens": 5, "output_tokens": 0, "cache_read_input_tokens": 0,
+            }}},
+            {"type": "content_block_start", "content_block": {"type": "text"}},
+            {"type": "content_block_delta", "delta": {"type": "thinking_delta",
+                                                      "thinking": "内心戏"}},
+            {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "结论"}},
+            {"type": "content_block_stop"},
+        ]), headers={"content-type": "text/event-stream"})
+
+    bus = TypedEventBus(strict=True)
+    seen: list = []
+    bus.on("llm:stream", lambda p: seen.append((p["chunk"], p.get("channel"))))
+    adapter = _anthropic_adapter(handler)
+    await adapter.chat_stream([Message(role="user", content="hi")], [], bus)
+    assert seen == [("内心戏", "thinking"), ("结论", "content")]
 
 
 async def test_anthropic_thinking_only_falls_back_to_content():

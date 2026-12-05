@@ -94,7 +94,7 @@ GET /api/tasks/{task_id}/events        # text/event-stream
 每帧格式统一为 `{"type": "<事件名>", "data": <负载>}`：
 
 ```text
-data: {"type": "llm:stream", "data": {"delta": "好的，我先看", "session_id": "..."}}
+data: {"type": "llm:stream", "data": {"chunk": "好的，我先看", "channel": "content", "session_id": "..."}}
 
 data: {"type": "tool:before_execute", "data": {"tool": "execute_command", "arguments": "{...}", ...}}
 
@@ -111,7 +111,7 @@ data: [DONE]
 
 | 事件 | 负载要点 | UI 怎么用 |
 |---|---|---|
-| `llm:stream` | `chunk` 流式增量 | 追加到当前助手气泡 |
+| `llm:stream` | `chunk` 流式增量；`channel` 区分正文与思考 | 追加到当前助手气泡。**`channel="thinking"` 是推理模型的思考流**（`reasoning_content` / `thinking_delta`），不要铺进对话——它不是助手发言；缺省或 `"content"` 才上屏 |
 | `llm:progress` | `est_tokens`/`chars`/`chunks`/`ttft_ms`/`gen_ms`/`tps` | 上下文面板「本轮 token 速度」：**估算值**，后端已按约 400ms 节流；本轮结束由 `context:stats` 的 usage 精确值校准 |
 | `llm:turn_start` / `llm:retry` | 轮次开始 / 重试中 | 显示"思考中/重试(第n次)"状态 |
 | `message:added` | 新消息入上下文 | 历史同步（轮次内消息） |
@@ -169,7 +169,8 @@ async function send(sessionId, prompt, onEvent) {
   es.onmessage = (e) => {
     if (e.data === "[DONE]") { es.close(); return; }
     const { type, data } = JSON.parse(e.data);
-    if (type === "llm:stream") onEvent(data.delta);
+    // channel=thinking 是模型思考流（CoT），不要当助手发言显示
+    if (type === "llm:stream" && data.channel !== "thinking") onEvent(data.chunk);
     if (type === "approval:request") renderApproval(data);   // 渲染审批卡
     if (type === "question:request") renderQuestion(data);   // 渲染提问卡
     if (type === "task:error") onEvent("\n[任务出错] " + (data.error ?? ""));

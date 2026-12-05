@@ -18,6 +18,7 @@ import { getPushState, isStandalone, subscribePush, unsubscribePush, type PushSt
 import { apiUrl, authHeaders } from "../lib/connection";
 import type { WatchNotification } from "../hooks/useWatchNotifications";
 import type { AgentInfo, ChatSessionState, CollabMode, LLMConfig, LLMProviderMeta, RecentProject, SessionInfo, SessionModel } from "../types";
+import type { OutputMode } from "../lib/outputMode";
 
 export interface MobileAppProps {
   // —— 服务器 / 项目 ——
@@ -75,7 +76,8 @@ export interface MobileAppProps {
   onSessionModelChange: (model: SessionModel | null) => void;
   reasoningEffort: string;
   onReasoningEffortChange: (v: string) => void;
-  scrolledUp: boolean;
+  outputMode?: OutputMode;
+  onOutputModeChange?: (m: OutputMode) => void;  scrolledUp: boolean;
   stopArmed: boolean;
   // —— 全局横幅 ——
   success: string | null;
@@ -393,6 +395,7 @@ export default function MobileApp(props: MobileAppProps) {
               onWorktreeDiscard={props.onWorktreeDiscard}
               foldTurns={props.foldTurns}
               foldMessages={props.foldMessages}
+              mode={props.outputMode}
               onStickChange={props.onStickChange}
             />
           </div>
@@ -428,6 +431,8 @@ export default function MobileApp(props: MobileAppProps) {
             onSessionModelChange={props.onSessionModelChange}
             reasoningEffort={props.reasoningEffort}
             onReasoningEffortChange={props.onReasoningEffortChange}
+            outputMode={props.outputMode}
+            onOutputModeChange={props.onOutputModeChange}
             tabCount={1}
             scrolledUp={props.scrolledUp}
             stopArmed={props.stopArmed}

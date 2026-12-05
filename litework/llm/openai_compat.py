@@ -393,7 +393,7 @@ class OpenAICompatAdapter(BaseLLMAdapter):
                     full_content += content_delta
                 if reasoning_delta:
                     reasoning_text += reasoning_delta
-                for stream_piece in (content_delta, reasoning_delta):
+                for stream_piece, channel in ((content_delta, "content"), (reasoning_delta, "thinking")):
                     if not stream_piece:
                         continue
                     # 计量（速度）：只对增量做小正则累加；到节流窗口才推一次实时进度
@@ -401,7 +401,9 @@ class OpenAICompatAdapter(BaseLLMAdapter):
                     if events:
                         if due and meter is not None:
                             await events.emit("llm:progress", meter.progress())
-                        await events.emit("llm:stream", {"chunk": stream_piece})
+                        # channel 让 UI 把思考与正文分开处理：思考默认不铺进对话气泡
+                        await events.emit("llm:stream",
+                                          {"chunk": stream_piece, "channel": channel})
 
                 for tc in delta.get("tool_calls") or []:
                     idx = tc.get("index", 0)

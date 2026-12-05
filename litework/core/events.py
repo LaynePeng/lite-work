@@ -38,8 +38,22 @@ class MessageAddedPayload(TypedDict):
     message: Dict[str, Any]
 
 
-class LLMStreamPayload(TypedDict):
+class _LLMStreamBase(TypedDict):
     chunk: str
+
+
+class LLMStreamPayload(_LLMStreamBase, total=False):
+    """llm:stream：流式文本增量。
+
+    channel 区分**正文**与**推理模型的思考增量**（CoT）：
+    - 缺省/"content"：助手正文，UI 追加进气泡；
+    - "thinking"：reasoning_content / thinking_delta 等思考流。适配器仍然转发出
+      来（保留可观测性，供需要审计的客户端使用），但 UI 默认**不**把思考当成
+      助手发言铺进对话——它是模型内部过程，一片片显示只会淹没有效信息。
+    channel 用可选字段（而非必填）保证社区适配器只发 {"chunk": ...} 时不被
+    strict 校验判死。
+    """
+    channel: str
 
 
 class LLMProgressPayload(TypedDict):

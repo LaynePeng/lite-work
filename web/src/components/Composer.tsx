@@ -6,6 +6,13 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { AgentInfo, CollabMode, CommandInfo, LLMConfig, LLMProviderMeta, SessionModel, SkillInfo } from "../types";
 import { AGENT_META } from "../lib/agentMeta";
+import type { OutputMode } from "../lib/outputMode";
+
+/** 输出量档位（与 lib/outputMode 的 OutputMode 同源，这里只提供下拉文案） */
+const OUTPUT_MODE_OPTIONS: { value: OutputMode; label: string; title: string }[] = [
+  { value: "concise", label: "精简", title: "工具活动只占一行「现在在做什么」，点开才看明细（默认）" },
+  { value: "standard", label: "标准", title: "工具 chips 行 + 命令/diff/富结果独立卡片" },
+];
 
 /** 推理强度档位（会话级覆盖；"" = 跟随供应商默认）。
  *  App 的 Ctrl+T 循环切换复用此顺序，避免两处定义漂移。 */
@@ -71,6 +78,8 @@ function Composer({
   onSessionModelChange,
   reasoningEffort = "",
   onReasoningEffortChange,
+  outputMode = "standard",
+  onOutputModeChange,
   tabCount = 0,
   scrolledUp = false,
   stopArmed = false,
@@ -99,6 +108,9 @@ function Composer({
   onSessionModelChange: (model: SessionModel | null) => void;
   reasoningEffort?: string;
   onReasoningEffortChange?: (v: string) => void;
+  /** 输出量档位：精简只在一行显示「现在在做什么」，标准保留工具卡片 */
+  outputMode?: OutputMode;
+  onOutputModeChange?: (m: OutputMode) => void;
   /** 打开的标签页数量：>1 时才在提示行展示标签页快捷键 */
   tabCount?: number;
   /** 对话区是否被上翻（非贴底）：为真时优先提示「回到最新」 */
@@ -1035,6 +1047,18 @@ function Composer({
                 </div>
               )}
             </div>
+          )}
+          {onOutputModeChange && (
+            <select
+              className="model-select output-mode-select"
+              value={outputMode}
+              onChange={(e) => onOutputModeChange(e.target.value as OutputMode)}
+              title="输出量：精简只在一行显示「现在在做什么」（默认），标准保留工具卡片明细"
+            >
+              {OUTPUT_MODE_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value} title={o.title}>输出：{o.label}</option>
+              ))}
+            </select>
           )}
         </div>
         <div className="composer-hint">

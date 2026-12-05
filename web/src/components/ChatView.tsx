@@ -10,6 +10,7 @@ import rehypeHighlight from "rehype-highlight";
 import { DiffPre, DiffStats, isFileDiff } from "./FileDiff";
 import AppIcon from "./AppIcon";
 import type { Msg, SubAgentProgress, ToolCardInfo, WorkItem, WorktreeStatus } from "../types";
+import { describeTool, summarizeText, summarizeTools, type OutputMode } from "../lib/outputMode";
 import { buildTurnsCached, type RenderTurn, type TurnsCache } from "../lib/turnsBuilder";
 import { agentIconOf } from "../lib/agentMeta";
 import { formatMsgTime, formatMsgTimeFull } from "../lib/msgTime";
@@ -410,10 +411,11 @@ function ToolElapsed({ since }: { since: number }) {
  * 导航；相对路径（src="a.png"）rewrite 到 /api/files/raw（复用后端越界
  * 检查与鉴权），远程 https URL 原样。折叠态显示标题（元信息注释头解析）。
  */
-function RichCard({ sessionId, card }: { sessionId: string; card: ToolCardInfo }) {
+function RichCard({ sessionId, card, mode = "standard" }: { sessionId: string; card: ToolCardInfo; mode?: OutputMode }) {
   const [html, setHtml] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [open, setOpen] = useState(true);
+  // 精简档：富卡也只留标题一行（iframe 里的成品往往很高，一屏就没了）
+  const [open, setOpen] = useState(mode !== "concise");
   const [height, setHeight] = useState(0);
 
   // result 形如 "[Rich Card]: card_xxx\n卡片「标题」已渲染…"
@@ -533,13 +535,16 @@ function isRichResult(result: string): boolean {
 const RESULT_MAX_CHARS = 8000;
 const RESULT_PREVIEW_CHARS = 4000;
 
-function ToolCard({ card, onEmailDraftConfirm }: { card: ToolCardInfo; onEmailDraftConfirm?: (edits: { id: string; to: string; cc?: string; bcc?: string; subject: string; body: string; html: string }) => void }) {
+function ToolCard({ card, onEmailDraftConfirm, mode = "standard" }: { card: ToolCardInfo; onEmailDraftConfirm?: (edits: { id: string; to: string; cc?: string; bcc?: string; subject: string; body: string; html: string }) => void; mode?: OutputMode }) {
   const richResult = isRichResult(card.result ?? "");
   // 独立成卡（而非并入紧凑的工具活动行）：命令 / MCP / diff / 富结果 / 异常。
   // 注意「独立成卡」≠「默认展开」——命令输出默认收起，点击头部才展开。
   const important = card.name === "execute_command" || card.name.startsWith("mcp_") || isFileDiff(card.result ?? "") || richResult || card.status === "error" || card.status === "cancelled";
+  // 精简档：除异常/取消（安全阀，必须自己弹出来）外一律收起，只留一行头部。
+  const concise = mode === "concise";
+  const alerting = card.status === "error" || card.status === "cancelled";
   // 只有 diff / 富结果 / 异常默认展开；命令与普通调用保持为紧凑的一行
-  const autoOpen = isFileDiff(card.result ?? "") || richResult || card.status === "error" || card.status === "cancelled";
+  const autoOpen = alerting || (!concise && (isFileDiff(card.result ?? "") || richResult));
   const [open, setOpen] = useState(() => autoOpen);
   // 超长结果：默认只渲染前 RESULT_PREVIEW_CHARS，避免整段输出进 DOM
   const fullResult = card.result ?? "";
@@ -547,8 +552,8 @@ function ToolCard({ card, onEmailDraftConfirm }: { card: ToolCardInfo; onEmailDr
   const [showFullResult, setShowFullResult] = useState(false);
 
   useEffect(() => {
-    if (isFileDiff(card.result ?? "") || isRichResult(card.result ?? "") || card.status === "error" || card.status === "cancelled") setOpen(true);
-  }, [card.result, card.status]);
+    if (alerting || (!concise && (isFileDiff(card.result ?? "") || isRichResult(card.result ?? "")))) setOpen(true);
+  }, [card.result, card.status, alerting, concise]);
 
   // 卡死看门狗：running 超过「后端超时 + 15s 缓冲」仍无 after_execute → 标记疑似卡死。
   // 命中场景：事件循环被同步阻塞（wait_for 定时器无法触发）——后端永远不回，
@@ -619,6 +624,48 @@ function ToolCard({ card, onEmailDraftConfirm }: { card: ToolCardInfo; onEmailDr
   );
 }
 
+/** 精简档的「一行流」：整轮工具活动只占一行——运行中显示「正在做什么」，
+ *  结束后变为「8 个工具 · 42s · read×3 · exec×2」。点这行才展开明细
+ *  （分类 chips + 逐个工具卡，且明细内部默认也都收起）。
+ *
+ *  设计意图（对齐 DeepSeek harness 的输出量选择）：默认只回答「现在在做什么」，
+ *  而不是把每个工具的参数与结果堆进视野；需要审计时一层层点开即可。 */
+function ActivityLine({ tools, onEmailDraftConfirm }: {
+  tools: ToolCardInfo[];
+  onEmailDraftConfirm?: (edits: { id: string; to: string; cc?: string; bcc?: string; subject: string; body: string; html: string }) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const s = useMemo(() => summarizeTools(tools), [tools]);
+  const running = s.running;
+  const failed = s.failed > 0;
+  const label = running
+    ? `正在${describeTool(running)}${s.total > 1 ? ` · ${s.done + 1}/${s.total} 步` : ""}…`
+    : summarizeText(s);
+  return (
+    <div className="tool-activity-line-wrap">
+      <button
+        className={`tool-activity-line${running ? " running" : failed ? " failed" : ""}`}
+        onClick={() => setOpen((v) => !v)}
+        title={tools.map((t) => `${t.name}：${describeTool(t)}`).join("\n")}
+      >
+        {running
+          ? <span className="tool-line-spinner" />
+          : <span className="tool-line-mark">{failed ? "!" : "✓"}</span>}
+        <span className="tool-line-text">{label}</span>
+        <span className="tool-chevron">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && (
+        <div className="tool-line-detail">
+          <ToolActivity tools={tools} />
+          {tools.map((tool) => (
+            <ToolCard key={tool.id} card={tool} mode="concise" onEmailDraftConfirm={onEmailDraftConfirm} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ToolActivity({ tools }: { tools: ToolCardInfo[] }) {
   return (
     <div className="tool-activity" title={tools.map((tool) => tool.name).join(" · ")}>
@@ -639,9 +686,9 @@ function ToolActivity({ tools }: { tools: ToolCardInfo[] }) {
 
 // ---------------------------------------------------------------- 子 Agent 活动卡
 
-function SubAgentCard({ card }: { card: ToolCardInfo }) {
+function SubAgentCard({ card, mode = "standard" }: { card: ToolCardInfo; mode?: OutputMode }) {
   const sa = card.subagent;
-  const [open, setOpen] = useState(!sa || sa.status === "running");
+  const [open, setOpen] = useState(mode !== "concise" && (!sa || sa.status === "running"));
   const [showSummary, setShowSummary] = useState(false);
   const running = card.status === "running" && (!sa || sa.status === "running");
   const roleLabel = sa?.role ?? "general";
@@ -709,7 +756,126 @@ function SubAgentCard({ card }: { card: ToolCardInfo }) {
   );
 }
 
-function WorkItems({ items, sessionId, streaming = false, onEmailDraftConfirm }: { items: WorkItem[]; sessionId: string; streaming?: boolean; onEmailDraftConfirm?: (edits: { id: string; to: string; cc?: string; bcc?: string; subject: string; body: string; html: string }) => void }) {
+/** 精简档的「过程叙述」行：中间叙述（后面还跟着工具调用的那些 text）
+ *  合成一行可展开的提示，不再占一整个气泡。
+ *
+ *  理由：这类句子本质是「我要去做什么」的过场白（「我先看一下文件」「接下来跑测试」），
+ *  真正有价值的是随后的工具行动与最终回答。逐条铺成气泡时，一屏里正文被挤到看不见，
+ *  用户读到的全是模型的自言自语——这正是「罗嗦」的来源。
+ *  位置在原文处，点开仍能看全文（信息不删，只是默认收起）。 */
+function NarrationLine({ texts }: { texts: { id: string; content: string }[] }) {
+  const [open, setOpen] = useState(false);
+  const joined = texts.map((t) => t.content.trim()).filter(Boolean);
+  if (joined.length === 0) return null;
+  const first = joined[0].split("\n")[0];
+  const label = joined.length > 1 ? `过程说明 ${joined.length} 段 · ${first}` : first;
+  return (
+    <div className="narration-line-wrap">
+      <button
+        className={`narration-line${open ? " open" : ""}`}
+        onClick={() => setOpen((v) => !v)}
+        title={joined.join("\n\n")}
+      >
+        <span className="narration-mark">›</span>
+        <span className="narration-text">{label}</span>
+        <span className="tool-chevron">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && (
+        <div className="narration-detail">
+          {joined.map((t, i) => (
+            <div className="narration-detail-item" key={i}><Markdown text={t} /></div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 精简档渲染：把**连续的**工具条目（activity 组与历史 tool 条目都算）合并成
+ *  一行摘要；diff / 富结果 / 异常这些「内容型或需要人看」的仍单独成卡。
+ *
+ *  必须处理历史消息里的 `type:"tool"` 独立条目——它们不走 activity 分组，
+ *  只看 activity 的话历史轮次仍会逐卡铺开（精简档就形同虚设）。
+ *
+ *  中间叙述（后面还有工具调用的 text）同样只留一行摘要：它们是过场白，
+ *  铺成气泡就把正文挤出视野。**末尾没有后续工具**的那段仍完整显示——那是回答本身。 */
+function ConciseWorkItems({ items, sessionId, streaming, onEmailDraftConfirm }: {
+  items: WorkItem[]; sessionId: string; streaming: boolean;
+  onEmailDraftConfirm?: (edits: { id: string; to: string; cc?: string; bcc?: string; subject: string; body: string; html: string }) => void;
+}) {
+  const nodes: React.ReactNode[] = [];
+  let buf: ToolCardInfo[] = [];
+  /** 收集到的过场白（该轮所有「后面还有工具」的 text）——合成一行，渲染在**首段出现的位置** */
+  const narrations: { id: string; content: string }[] = [];
+  let narrationIdx = -1;
+  const flush = () => {
+    if (buf.length === 0) return;
+    nodes.push(<ActivityLine key={`line-${buf[0].id}`} tools={buf} onEmailDraftConfirm={onEmailDraftConfirm} />);
+    buf = [];
+  };
+  const pushTool = (tool: ToolCardInfo) => {
+    const standalone = !!tool.result && (isFileDiff(tool.result) || isRichResult(tool.result));
+    if (standalone || tool.status === "error" || tool.status === "cancelled" || tool.name.startsWith("spawn")
+      || tool.name === "render_card") {
+      flush();
+      nodes.push(tool.name === "render_card"
+        ? <RichCard key={tool.id} sessionId={sessionId} card={tool} mode="concise" />
+        : tool.name.startsWith("spawn")
+          ? <SubAgentCard key={tool.id} card={tool} mode="concise" />
+          : <ToolCard key={tool.id} card={tool} mode="concise" onEmailDraftConfirm={onEmailDraftConfirm} />);
+      return;
+    }
+    buf.push(tool);
+  };
+  // 某段 text 之后是否还有工具活动（有 = 过场白，无 = 回答本身）。
+  // 预扫一次记录「最后一个工具项下标」：逐段 slice 会让长轮次退化成 O(n²)。
+  let lastToolIdx = -1;
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    if (items[i].type !== "text") { lastToolIdx = i; break; }
+  }
+  const hasToolAfter = (idx: number) => idx < lastToolIdx;
+  for (const [idx, item] of items.entries()) {
+    if (item.type === "text") {
+      flush();
+      if (hasToolAfter(idx) && item.content.trim()) {
+        if (narrationIdx < 0) {
+          narrationIdx = nodes.length;
+          nodes.push(null); // 占位：先占住「首段过场白」的位置，末尾统一填内容
+        }
+        narrations.push({ id: item.id, content: item.content });
+        continue;
+      }
+      nodes.push(
+        <div className="msg-row assistant timeline-text" key={item.id}>
+          <AgentAvatar agent={item.agent} />
+          <div className="msg-col">
+            <div className="bubble assistant-bubble">
+              <Markdown text={item.content} streaming={streaming} />
+              {streaming && item.id === items[items.length - 1]?.id && <span className="cursor"><span /></span>}
+            </div>
+            <MessageTime ts={item.ts} />
+          </div>
+        </div>,
+      );
+      continue;
+    }
+    const tools = item.type === "activity" ? item.tools : [item.card];
+    for (const tool of tools) pushTool(tool);
+  }
+  flush();
+  if (narrationIdx >= 0) {
+    nodes[narrationIdx] = <NarrationLine key="narration" texts={narrations} />;
+  }
+  return <div className="work-timeline">{nodes}</div>;
+}
+
+function WorkItems({ items, sessionId, streaming = false, mode = "standard", onEmailDraftConfirm }: {
+  items: WorkItem[]; sessionId: string; streaming?: boolean; mode?: OutputMode;
+  onEmailDraftConfirm?: (edits: { id: string; to: string; cc?: string; bcc?: string; subject: string; body: string; html: string }) => void;
+}) {
+  if (mode === "concise") {
+    return <ConciseWorkItems items={items} sessionId={sessionId} streaming={streaming} onEmailDraftConfirm={onEmailDraftConfirm} />;
+  }
   return (
     <div className="work-timeline">
       {items.map((item) => {
@@ -730,26 +896,26 @@ function WorkItems({ items, sessionId, streaming = false, onEmailDraftConfirm }:
         }
         if (item.type === "activity") {
           const important = item.tools.filter((tool) =>
-            tool.name === "execute_command" || tool.name.startsWith("mcp_") || isFileDiff(tool.result ?? "") || tool.status === "error" || tool.status === "cancelled"
-          );
+            tool.name === "execute_command" || tool.name.startsWith("mcp_") || isFileDiff(tool.result ?? "")
+            || tool.status === "error" || tool.status === "cancelled");
           const compact = item.tools.filter((tool) => !important.includes(tool));
           return (
             <div className="work-item-group" key={item.id}>
               {compact.length > 0 && <ToolActivity tools={compact} />}
               {important.map((tool) => tool.name === "render_card"
                 ? <RichCard key={tool.id} sessionId={sessionId} card={tool} />
-                : <ToolCard key={tool.id} card={tool} onEmailDraftConfirm={onEmailDraftConfirm} />)}
+                : <ToolCard key={tool.id} card={tool} mode={mode} onEmailDraftConfirm={onEmailDraftConfirm} />)}
             </div>
           );
         }
         // spawn_sub_agent 独立卡：渲染子 Agent 活动面板
         if (item.card.name === "spawn_sub_agent") {
-          return <SubAgentCard key={item.id} card={item.card} />;
+          return <SubAgentCard key={item.id} card={item.card} mode={mode} />;
         }
         if (item.card.name === "render_card") {
           return <RichCard key={item.id} sessionId={sessionId} card={item.card} />;
         }
-        return <ToolCard key={item.id} card={item.card} onEmailDraftConfirm={onEmailDraftConfirm} />;
+        return <ToolCard key={item.id} card={item.card} mode={mode} onEmailDraftConfirm={onEmailDraftConfirm} />;
       })}
     </div>
   );
@@ -794,11 +960,11 @@ function MessageBubble({ message, onEmailDraftConfirm }: {
 
 // ---------------------------------------------------------------- 正在生成
 
-function StreamingTurn({ items, sessionId, turn, onEmailDraftConfirm }: { items: WorkItem[]; sessionId: string; turn?: number; onEmailDraftConfirm?: (edits: { id: string; to: string; cc?: string; bcc?: string; subject: string; body: string; html: string }) => void }) {
+function StreamingTurn({ items, sessionId, turn, mode = "standard", onEmailDraftConfirm }: { items: WorkItem[]; sessionId: string; turn?: number; mode?: OutputMode; onEmailDraftConfirm?: (edits: { id: string; to: string; cc?: string; bcc?: string; subject: string; body: string; html: string }) => void }) {
   return (
     <>
       {items.length === 0 && <div className="timeline-thinking"><span className="dot" /><span className="dot" /><span className="dot" /><span className="thinking-text">思考中…{turn ? ` (第 ${turn} 轮)` : ""}</span></div>}
-      <WorkItems items={items} sessionId={sessionId} streaming onEmailDraftConfirm={onEmailDraftConfirm} />
+      <WorkItems items={items} sessionId={sessionId} streaming mode={mode} onEmailDraftConfirm={onEmailDraftConfirm} />
     </>
   );
 }
@@ -815,8 +981,9 @@ function StreamingTurn({ items, sessionId, turn, onEmailDraftConfirm }: { items:
 // 单轮渲染组件：props 只有 turn 对象本身。流式刷新（~80ms/次）时
 // 历史 turns 引用不变（useMemo 缓存），memo 直接跳过重渲染，
 // 只有正在增长的流式轮次重新渲染——长会话也不怕
-const TurnItem = memo(function TurnItem({ turn, sessionId, onEmailDraftConfirm, live = false }: {
+const TurnItem = memo(function TurnItem({ turn, sessionId, onEmailDraftConfirm, mode = "standard", live = false }: {
   turn: RenderTurn; sessionId: string;
+  mode?: OutputMode;
   onEmailDraftConfirm?: (edits: { id: string; to: string; cc?: string; bcc?: string; subject: string; body: string; html: string }) => void;
   /** 强制真实渲染（跳过 content-visibility 的高度估算）：流式轮次与末尾几轮 */
   live?: boolean;
@@ -828,12 +995,12 @@ const TurnItem = memo(function TurnItem({ turn, sessionId, onEmailDraftConfirm, 
     // 正在增长的流式轮次与末尾轮次不加（高度估算会干扰贴底）。
     <div className={`turn-item${streaming || live ? " turn-item-live" : ""}`}>
       {streaming ? (
-        <StreamingTurn items={turn.items} sessionId={sessionId} turn={turn.streamTurn} />
+        <StreamingTurn items={turn.items} sessionId={sessionId} turn={turn.streamTurn} mode={mode} onEmailDraftConfirm={onEmailDraftConfirm} />
       ) : (
         <>
           {turn.user && <MessageBubble message={turn.user} onEmailDraftConfirm={onEmailDraftConfirm} />}
           {turn.items.length > 0 && (
-            <WorkItems items={turn.items} sessionId={sessionId} onEmailDraftConfirm={onEmailDraftConfirm} />
+            <WorkItems items={turn.items} sessionId={sessionId} mode={mode} onEmailDraftConfirm={onEmailDraftConfirm} />
           )}
           {turn.assistant && turn.assistant.content && (
             <div className="msg-row assistant">
@@ -1017,6 +1184,7 @@ export default function ChatView({
   onWorktreeDiscard,
   foldTurns = FOLD_THRESHOLD,
   foldMessages = FOLD_MESSAGES,
+  mode = "standard",
   onStickChange,
   onOpenTemplate,
 }: {
@@ -1062,6 +1230,8 @@ export default function ChatView({
   /** 展示折叠阈值（消息条数）：高工具密度会话里 1 轮可含几十张工具卡片，
    *  只按轮数阈值会形同虚设，故补充消息数维度（v1.6.0） */
   foldMessages?: number;
+  /** 输出量档位（精简 / 标准）：只影响渲染，不改变已落盘数据 */
+  mode?: OutputMode;
   /** 贴底状态变化（true=停在底部）：供 Composer 做状态驱动的快捷键提示 */
   onStickChange?: (stick: boolean) => void;
   /** 空状态里的「从模板做 PPT」入口（未传则不显示） */
@@ -1250,6 +1420,7 @@ export default function ChatView({
               key={t.key}
               turn={t}
               sessionId={sessionId}
+              mode={mode}
               onEmailDraftConfirm={handleEmailDraftConfirm}
               // 末尾几轮强制真实渲染：贴底是 scrollTop = scrollHeight，
               // 而屏外轮次的高度来自 contain-intrinsic-size 的估算值——
