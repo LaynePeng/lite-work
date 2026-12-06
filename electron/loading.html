@@ -36,12 +36,12 @@
     --logo-bg: #ffd75e; --logo-mark: #111111;
     --err: #ff5977; --err-btn: #ffd75e; --err-btn-fg: #111111;
   }
-  html[data-theme="bauhaus"] {
-    --bg: #f4efe6; --fg: #1a1a1a; --dim: #6e6e6e; --track: #e3dacb;
-    --bar: linear-gradient(90deg, #d02b2b, #2653c1); --bar-radius: 0;
-    --font: "Futura", "Century Gothic", "Helvetica Neue", -apple-system, "PingFang SC", sans-serif;
-    --logo-bg: linear-gradient(180deg, #d02b2b, #2653c1); --logo-mark: #f4efe6;
-    --err: #d02b2b; --err-btn: #2653c1; --err-btn-fg: #f4efe6;
+  html[data-theme="handdrawn"] {
+    --bg: #f7f3e8; --fg: #26262b; --dim: #6a6659; --track: #e3dac8;
+    --bar: #33587e; --bar-radius: 4px;
+    --font: "Segoe Print", "Bradley Hand", "KaiTi", -apple-system, "PingFang SC", sans-serif;
+    --logo-bg: #f2ece0; --logo-mark: #33587e;
+    --err: #962f27; --err-btn: #33587e; --err-btn-fg: #faf7ef;
   }
 
   body {
@@ -63,7 +63,7 @@
   .progress { width: 240px; height: 5px; border-radius: var(--bar-radius); background: var(--track); overflow: hidden; }
   html[data-theme="swiss"] .progress,
   html[data-theme="neubrutalism"] .progress,
-  html[data-theme="bauhaus"] .progress { height: 4px; }
+  html[data-theme="handdrawn"] .progress { height: 4px; }
   .progress-fill {
     width: 0; height: 100%; border-radius: var(--bar-radius);
     background: var(--bar);
@@ -79,7 +79,7 @@
   }
   html[data-theme="swiss"] .error button,
   html[data-theme="neubrutalism"] .error button,
-  html[data-theme="bauhaus"] .error button {
+  html[data-theme="handdrawn"] .error button {
     border-radius: 0; border: 1px solid var(--fg); font-size: 13px; font-weight: 700;
   }
 </style>
@@ -114,7 +114,7 @@
   </div>
   <script>
     // 主题由 URL ?theme= 指定（主进程读 config.ui_prefs 后拼进来）
-    const VALID = ["classic", "swiss", "neubrutalism", "bauhaus"];
+    const VALID = ["classic", "swiss", "neubrutalism", "handdrawn"];
     try {
       const t = new URLSearchParams(location.search).get("theme");
       if (t && VALID.includes(t)) document.documentElement.dataset.theme = t;

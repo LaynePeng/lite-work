@@ -99,17 +99,28 @@ const isSidebarTab = (v: unknown): v is SidebarTab =>
 // 只保留两类**非配置**用途：输入历史（数据）与跨整页重载的一次性意图（本文件两个 KEY）。
 type UiPrefs = { sidebar?: number; toolPanel?: number; sidebarTab?: SidebarTab; theme?: UiTheme; outputMode?: OutputMode };
 
-export const UI_THEMES = ["classic", "swiss", "neubrutalism", "bauhaus"] as const;
+export const UI_THEMES = ["classic", "swiss", "neubrutalism", "handdrawn"] as const;
 export type UiTheme = (typeof UI_THEMES)[number];
 const isUiTheme = (v: unknown): v is UiTheme =>
   typeof v === "string" && (UI_THEMES as readonly string[]).includes(v);
+
+/** 已下线主题的迁移表：包豪斯（bauhaus）已被手绘纸笔（handdrawn）取代，
+ *  老配置读到旧值时迁到新主题，避免用户升级后掉回深色。 */
+const LEGACY_THEMES: Record<string, UiTheme> = { bauhaus: "handdrawn" };
+
+/** 读取配置里的主题值：合法值原样返回，旧主题按迁移表映射，其余丢弃。 */
+export function normalizeTheme(v: unknown): UiTheme | undefined {
+  if (isUiTheme(v)) return v;
+  if (typeof v === "string" && LEGACY_THEMES[v]) return LEGACY_THEMES[v];
+  return undefined;
+}
 
 /** 各主题的 PWA theme-color / Electron 窗口底色（与 styles.css 令牌同源）。 */
 const THEME_META_COLORS: Record<UiTheme, string> = {
   classic: "#0d1117",
   swiss: "#f5f4f0",
   neubrutalism: "#fdf6e3",
-  bauhaus: "#f4efe6",
+  handdrawn: "#f7f3e8",
 };
 
 /** 主题切换：html[data-theme] 作用域变量（styles.css 各套 :root），立即生效。
@@ -842,7 +853,7 @@ export default function App() {
             sidebar: typeof raw.sidebar === "number" ? raw.sidebar : undefined,
             toolPanel: typeof raw.toolPanel === "number" ? raw.toolPanel : undefined,
             sidebarTab: isSidebarTab(raw.sidebarTab) ? raw.sidebarTab : undefined,
-            theme: isUiTheme(raw.theme) ? raw.theme : undefined,
+            theme: normalizeTheme(raw.theme),
             outputMode: isOutputMode(raw.outputMode) ? raw.outputMode : undefined,
           };
           if (prefsRef.current.sidebarTab) setSidebarTab(prefsRef.current.sidebarTab);

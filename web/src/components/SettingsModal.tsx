@@ -2893,7 +2893,7 @@ export default function SettingsModal({
                   ["classic", "经典深色", "VS Code 暗色基底 + 蓝紫渐变强调"],
                   ["swiss", "瑞士风格", "纸白基底 + 墨黑网格 + 瑞士红强调"],
                   ["neubrutalism", "新粗野主义", "亮黄基底 + 墨黑粗边 + 硬投影"],
-                  ["bauhaus", "包豪斯", "米白基底 + 红黄蓝三原色几何"],
+                  ["handdrawn", "手绘纸笔", "米黄稿纸 + 铅笔描边 + 手写体"],
                 ] as const).map(([value, name, desc]) => (
                   <button
                     key={value}

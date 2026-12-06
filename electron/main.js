@@ -267,7 +267,7 @@ const THEME_COLORS = {
   classic: { bg: "#0d1117", symbol: "#e6edf3" },
   swiss: { bg: "#f5f4f0", symbol: "#111111" },
   neubrutalism: { bg: "#fdf6e3", symbol: "#111111" },
-  bauhaus: { bg: "#f4efe6", symbol: "#1a1a1a" },
+  handdrawn: { bg: "#f7f3e8", symbol: "#26262b" },
 };
 
 /** 启动主题（~/.lite-work/config.json 的 ui_prefs.theme）：决定窗口底色 /
