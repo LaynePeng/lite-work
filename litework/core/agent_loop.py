@@ -43,6 +43,29 @@ from ..tools.todos import current_session_id, current_root_session_id
 
 logger = logging.getLogger("litework.agentloop")
 
+# 「静默停下」兜底：模型既没给工具调用、也没给任何文本时注入的提醒。
+# 空响应在用户侧表现为「转完圈什么都没说」——这是明确不允许的终态，
+# 必须逼出三种合法收尾之一：继续干活 / 给出结论 / 提问。
+SILENT_STOP_REMINDER = (
+    "你刚才没有任何输出就停下了。禁止静默结束：要么继续调用工具推进任务，"
+    "要么给出面向用户的最终结论，要么向用户提出具体问题。"
+    "如果你已无法推进，请明确说明卡在哪里、需要用户做什么。"
+)
+
+# 所有收尾路径都必须带回一条用户可读的回复；内容为空时用它兜底
+# （附上本轮实际做过什么，避免只显示一句无信息量的「已完成」）。
+def blank_reply_fallback(stats: Dict[str, Any], last_tool: str = "") -> str:
+    tools = int(stats.get("tool_calls") or 0)
+    turns = int(stats.get("turns") or 0)
+    done = f"本轮执行了 {tools} 次工具调用、{turns} 轮推理" if tools else f"本轮推理了 {turns} 轮"
+    tail = f"，最后一次操作是 `{last_tool}`" if last_tool else ""
+    return (
+        "（本次未产生文字结论）\n\n"
+        f"{done}{tail}，但模型没有给出总结。\n\n"
+        "可能原因：任务中途被截断、模型返回空响应，或上下文中断。\n"
+        "**下一步**：直接回复「继续」让我接着做，或告诉我你想先看到哪一部分结果。"
+    )
+
 # 当前执行的工具调用 ID（跨层传递给 spawn_agent 等需要关联事件的工具；
 # asyncio 同一 task 内 ContextVar 可靠传播，并行协程各自独立 context）
 current_tool_call: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
@@ -356,6 +379,7 @@ class AgentLoop:
                 await self.kernel.events.emit("llm:turn_start", {"turn": current_step})
 
                 if self._check_abort():
+                    self.state.status = AgentStatus.STOPPED
                     return await self._finish("[Stopped]: 已由用户手动停止。", messages, stats, store_snapshot)
 
                 # A-. 注入任务运行期间用户补充的指令（排队输入在下一回合进入对话）
@@ -422,18 +446,23 @@ class AgentLoop:
                 self._record_usage(usage, content, stats, meter)
                 await self._emit_context_stats(stats)
 
-                if not content and not tool_calls:
+                # 「静默停下」是不允许的终态：既没有工具调用、也没有任何实质文本时，
+                # 不能直接收尾——用户会看到一个转完圈什么都没说的界面。这里改用
+                # strip 判断（此前 `not content` 放过了空白字符与纯换行，模型偶尔
+                # 只吐一个 "\n" 就能静默结束），先提醒再给一轮，确有上限。
+                if not (content or "").strip() and not tool_calls:
                     empty_reply_retries += 1
                     if empty_reply_retries <= 2:
                         messages.append(Message(
                             role="user",
-                            content="模型返回了空响应。请继续当前任务，并明确给出下一步工具调用或最终结果。",
+                            content=SILENT_STOP_REMINDER,
                             ts=now_ms(),
                         ))
                         continue
                     self.state.status = AgentStatus.FAILED_MAX_TURNS
                     return await self._finish(
-                        "[LLM Error]: 模型连续返回空响应，任务已终止。",
+                        "[LLM Error]: 模型连续返回空响应，任务已终止。\n"
+                        "当前状态：未产生任何可交付内容，对话历史已保留，可直接重试或换个说法。",
                         messages, stats, store_snapshot,
                     )
                 empty_reply_retries = 0
@@ -487,7 +516,7 @@ class AgentLoop:
                         self._inject_gate_reminder(messages, reminder)
                         continue
                     self.state.status = AgentStatus.SUCCESS
-                    return await self._finish(content or "(空回复)", messages, stats, store_snapshot)
+                    return await self._finish(content or "", messages, stats, store_snapshot)
 
                 # 阶段二：工具批次执行（精细并行化：写类串行、只读并行；结果按原序回填）。
                 #    批次执行期间到达的排队输入：中断剩余工具（占位结果保持
@@ -495,8 +524,10 @@ class AgentLoop:
                 #    再统一注入——user 消息不能插在工具调用与结果之间。
                 results = await self._execute_tool_batch(tool_calls, stats)
                 if results is None:  # 批次中途被停止
+                    self.state.status = AgentStatus.STOPPED
                     return await self._finish("[Stopped]: 已由用户手动停止。", messages, stats, store_snapshot)
                 if self._check_abort():
+                    self.state.status = AgentStatus.STOPPED
                     return await self._finish("[Stopped]: 已由用户手动停止。", messages, stats, store_snapshot)
 
                 # G-. 动作融合（SoL-Pi T5）：edit/write 的 then 验证命令在同一轮内
@@ -1502,6 +1533,31 @@ class AgentLoop:
 
     async def _finish(self, content: str, messages: List[Message], stats: Dict[str, Any],
                       store_snapshot: bool) -> Tuple[str, Dict[str, Any]]:
+        # 静默停下兜底（最后一关）：任何收尾路径都不许把空内容交给用户。
+        # 走到这里说明任务已经结束（成功 / 停止 / 达到上限 / LLM 报错），
+        # 此时若正文为空，用户看到的就是「转完圈没说话」——补一条可读说明。
+        if not (content or "").strip():
+            last_tool = ""
+            for msg in reversed(messages):
+                calls = getattr(msg, "tool_calls", None)
+                if calls:
+                    last_tool = str(getattr(calls[-1], "name", "") or "")
+                    break
+            content = blank_reply_fallback(stats, last_tool)
+        # 收尾正文必须出现在消息链里，否则「当前画面有字、重开会话就没了」：
+        # 停止 / 步数上限 / LLM 报错这些路径的文案以前只作为返回值下发，
+        # 从未落进 messages。判断依据是链尾那条 assistant 是否就是这段话。
+        tail = messages[-1] if messages else None
+        already = (tail is not None and getattr(tail, "role", "") == "assistant"
+                   and (getattr(tail, "content", "") or "") == content)
+        if not already:
+            try:
+                final_msg = Message(role="assistant", content=content, ts=now_ms())
+                messages.append(final_msg)
+                await self.kernel.events.emit("message:added",
+                                              {"message": final_msg.to_dict()})
+            except Exception:
+                logger.debug("[AgentLoop] 收尾正文入链失败", exc_info=True)
         # 轨迹：写最终 outcome（verdict + gate + 成本 + 轮数）
         if self.trajectory is not None:
             try:

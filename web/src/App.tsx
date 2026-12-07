@@ -2280,7 +2280,16 @@ export default function App() {
             .filter((i) => i.type === "tool" && i.card.subagent)
             .map((i) => (i.type === "tool" ? i.card.subagent! : null))
             .filter((s): s is SubAgentProgress => s !== null);
-          const finalMsg: Msg = { role: "assistant", ts: Date.now(), content: cur?.items.filter((i) => i.type === "text").map((i) => i.content).join("\n\n") || ev.data.content };
+          const streamedText = cur?.items.filter((i) => i.type === "text").map((i) => i.content).join("\n\n") ?? "";
+          // 静默停下兜底：本轮既没有流式正文、后端也没给 content 时，不能插一条
+          // 空 assistant 气泡（用户看到的就是「转完圈没说话」）。后端已在 _finish
+          // 补了说明，这里再做一层防御——只在两者都为空时给本地提示。
+          const fallback = streamedText.trim() || String(ev.data.content ?? "").trim();
+          const finalMsg: Msg = {
+            role: "assistant",
+            ts: Date.now(),
+            content: fallback || "（本次没有产生文字回复）\n\n任务已结束但模型未给出结论。**下一步**：回复「继续」让我接着做，或告诉我你想先了解哪一部分。",
+          };
           patchChat(sid, {
             messages: [...getChat(sid).messages, finalMsg],
             stats: ev.data.stats,
@@ -2382,12 +2391,15 @@ export default function App() {
           break;
         }
         case "task:error": {
-          pushLog(`✗ 任务错误: ${ev.data.message}`);
+          // 兜底：异常对象的 str() 可能为空，直接显示就是一条空白错误横幅
+          const errText = String(ev.data.message ?? "").trim()
+            || "任务异常结束（后端未提供错误信息）。可直接重试，或查看 ~/.lite-work/logs/。";
+          pushLog(`✗ 任务错误: ${errText}`);
           const curChat = getChat(sid);
           // 任务出错/被手动停止：目标循环一并终止（错误循环会烧 token）
           if (curChat.loopEnabled) pushLog("🔁 任务终止，目标循环已自动关闭");
           patchChat(sid, {
-            error: ev.data.message,
+            error: errText,
             running: false,
             sseState: "idle",
             skillLoaded: undefined,
