@@ -1,6 +1,6 @@
 {
   "name": "lite-work",
-  "version": "2.2.3",
+  "version": "2.3.0",
   "description": "lite-work：手写内核的 Code 开发 Agent 桌面工具（Electron + Python Core + Web UI）",
   "main": "electron/main.js",
   "author": "lite-work",
@@ -34,6 +34,11 @@
       "buildResources": "scripts"
     },
     "npmRebuild": false,
+    "electronLanguages": [
+      "zh-CN",
+      "zh-TW",
+      "en-US"
+    ],
     "files": [
       "electron/**/*",
       "package.json",

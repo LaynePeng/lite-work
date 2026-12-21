@@ -108,6 +108,10 @@ jobs:
       # 用例只 import 脚本、不真的装包。
       - name: Root postinstall tests (node:test)
         run: node --test tests/js/postinstall.test.mjs
+      # 打包裁剪器：_internal 里开发态文件（.map/.d.ts/.pdb/tests/__pycache__）
+      # 必须只剔这些、不误伤运行期文件（map 后缀误判会删掉真代码）。
+      - name: Backend prune tests (node:test)
+        run: node --test tests/js/prune-internal.test.mjs
       # Core 退出判定：区分「主动回收」与「意外崩溃」。
       # 回归「Core 就绪后崩溃完全静默——不写日志也不通知窗口，用户只看到
       # 界面不动，线上闪退长期查无实据」。

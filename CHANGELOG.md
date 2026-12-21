@@ -2,7 +2,21 @@
 
 所有显著变更记录在此。格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
-## [未发布]
+## [2.3.0]
+
+### 精简安装包（P0：只删开发态文件，不删功能）
+
+安装包 438 MB 里有 1.08 GB 是后端 `_internal` 的随包领域引擎，本轮只做零功能
+损失的裁剪：
+
+- `scripts/prune-internal.mjs`：打包后剔除 `_internal` 里的 `*.map`（source map，
+  5300+ 个）、`*.d.ts`（TypeScript 类型声明）、`*.pdb`（Windows 调试符号）、
+  第三方包的 `tests/` / `__pycache__`；`package-backend.mjs` 的清理步骤改为调用
+  它（原逻辑只清 tests/__pycache__），实测释放 262.7 MB；
+- `package.json` 的 `build.electronLanguages` 只保留 `zh-CN` / `zh-TW` / `en-US`：
+  Chromium 默认随包 55 种语言 .pak（46 MB），界面只有中文，其他语言用不到；
+- 新增 `tests/js/prune-internal.test.mjs` 并接入 CI 的 node:test 步骤，保证只删
+  开发态后缀、不误伤 `.js/.py/.pyd/.dll`（比如 `map_utils.py`）。
 
 ### 修复（容器镜像构建在 PEP 668 上失败）
 
