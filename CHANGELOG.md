@@ -2,7 +2,7 @@
 
 所有显著变更记录在此。格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
-## [未发布]
+## [2.3.1]
 
 ### 修复（托盘常驻从加入起就未生效）
 
