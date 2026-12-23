@@ -117,5 +117,10 @@ jobs:
       # 界面不动，线上闪退长期查无实据」。
       - name: Electron core health tests (node:test)
         run: node --test tests/js/core-health.test.mjs
+      # 托盘常驻：开关此前调用了不存在的函数、恒为关闭；常驻下关窗只收起窗口，
+      # 托盘「退出」与切换 Core 后的重启必须走 app.quit()（app.exit() 不触发
+      # before-quit，不回收 Core）。用替身把主进程跑在 vm 里。
+      - name: Electron tray-resident tests (node:test)
+        run: node --test tests/js/tray-resident.test.mjs
       # ACP 协议契约：stdout 只能有合法 JSON-RPC、取消语义、错误不打死读循环。
       # 已含在 pytest 全量里，这里不重复跑（见 tests/test_acp.py）。

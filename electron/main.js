@@ -110,6 +110,10 @@ const terminals = new Map(); // webContents.id -> pty process
 // 否则 uvicorn server 永久孤儿，锁住安装目录导致升级/卸载失败）
 const coreChildren = new Set();
 
+// 应用正在退出（before-quit 已触发）：此后窗口的 close 不得再按托盘常驻收起，
+// 否则 app.quit() 会被窗口取消，应用退不出去
+let appQuitting = false;
+
 // node-pty 的 spawn-helper 二进制可能丢失执行权限（npm ci / macOS
 // quarantine 导致），启动时自动修复——否则 pty.spawn 报
 // posix_spawnp failed，终端黑屏无输出
@@ -236,8 +240,9 @@ ipcMain.handle("core-switch", (event, url) => {
     if (!hit) return { ok: false, error: "未找到该远程配置" };
     writeClientConfig((c) => { c.coreUrl = hit.url; c.token = hit.token; });
   }
-  // 写完即重启应用（coreMode 只在启动时判定）
-  setTimeout(() => { app.relaunch(); app.exit(0); }, 50);
+  // 写完即重启应用（coreMode 只在启动时判定）。必须走 app.quit()：
+  // app.exit() 不触发 before-quit，会跳过回收 Core 与终端的清理
+  setTimeout(() => { app.relaunch(); app.quit(); }, 50);
   return { ok: true, restarting: true };
 });
 
@@ -375,6 +380,10 @@ function createWindow(url) {
   });
   window.webContents.on("did-finish-load", () => {
     failCount = 0;
+  });
+  // 托盘常驻：关窗只是收起（见 collapseIntoTray）；其余情况照常关闭
+  window.on("close", (event) => {
+    if (collapseIntoTray(window)) event.preventDefault();
   });
   return window;
 }
@@ -1160,7 +1169,7 @@ let tray = null;
 
 function keepRunningInTray() {
   try {
-    const cfg = readClientConfig();
+    const cfg = loadClientConfig();
     return cfg.keepRunningInTray === true;
   } catch {
     return false;
@@ -1196,18 +1205,36 @@ function instanceLabel() {
   return "";
 }
 
-/** 显示/聚焦现有窗口；一个都没有时重新拉一个。 */
-function showOrCreateWindow() {
+/** 显示并聚焦现有窗口（托盘常驻下它们可能只是被收起）；一个都没有返回 false。 */
+function revealWindows() {
   const wins = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed());
-  if (wins.length) {
-    const w = wins[0];
+  for (const w of wins) {
     if (w.isMinimized()) w.restore();
     w.show();
-    w.focus();
-    return;
   }
+  if (wins.length) wins[wins.length - 1].focus();
+  return wins.length > 0;
+}
+
+/** 显示/聚焦现有窗口；一个都没有时重新拉一个。 */
+function showOrCreateWindow() {
+  if (revealWindows()) return;
   if (coreMode === "local") void createLocalWindow();
   else if (remoteUrl) createWindow(remoteUrl);
+}
+
+/**
+ * 托盘常驻下的「关窗」：只收起窗口，渲染进程与它的 Core 原样保留，
+ * 从托盘 / Dock 图标恢复时状态不变，运行中的任务与调度不受影响。
+ *
+ * 三种情况不收起、按普通模式关窗：正在退出、未开启常驻、托盘图标建不起来
+ * （窗口藏了却没有入口可以唤回，比直接退出更糟）。
+ */
+function collapseIntoTray(win) {
+  if (appQuitting || !keepRunningInTray() || !createTray()) return false;
+  win.hide();
+  writeLog("log", "托盘常驻模式：窗口已收起，Core 与调度器继续运行");
+  return true;
 }
 
 function createTray() {
@@ -1256,7 +1283,8 @@ function createTray() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "打开 lite-work", click: () => showOrCreateWindow() },
     { type: "separator" },
-    { label: "退出", click: () => { app.exit(0); } },
+    // 必须走 app.quit()：app.exit() 不触发 before-quit，Core 与终端不会被回收
+    { label: "退出", click: () => { app.quit(); } },
   ]));
   // 单击托盘：显示窗口（与「打开」同义，符合各平台习惯）
   tray.on("click", () => showOrCreateWindow());
@@ -1301,7 +1329,8 @@ app.on("browser-window-created", () => {
 });
 // macOS：点 Dock 图标重新打开窗口（关窗后 Core 已随窗口回收，本地模式重新拉起）
 app.on("activate", () => {
-  if (BrowserWindow.getAllWindows().length > 0) return;
+  // 托盘常驻下窗口只是被收起（未销毁），点 Dock 图标要先把它们恢复出来
+  if (revealWindows()) return;
   if (coreMode === "local") {
     writeLog("log", "activate：重新拉起本地 Core 与窗口");
     void createLocalWindow();
@@ -1315,6 +1344,7 @@ app.on("activate", () => {
 // （启动竞态孤儿、多窗口异常序、进程内崩溃后的退出）。安装器升级/卸载
 // 依赖 app.exe 完全退出 + 无孤儿子进程锁住安装目录（litework-bin/）。
 app.on("before-quit", () => {
+  appQuitting = true;
   for (const term of terminals.values()) {
     try { term.kill(); } catch { /* ignore */ }
   }

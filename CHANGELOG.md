@@ -2,6 +2,32 @@
 
 所有显著变更记录在此。格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [未发布]
+
+### 修复（托盘常驻从加入起就未生效）
+
+`~/.lite-work/client.json` 的 `keepRunningInTray: true` 此前没有任何效果。只改对
+一处函数名仍不足以兑现文档承诺的行为，根因有四处：
+
+- **开关从未被读到**：`keepRunningInTray()` 调用了不存在的 `readClientConfig()`
+  （实际是 `loadClientConfig`），异常被吞掉后恒返回 `false`，托盘常驻自加入起
+  从未生效；
+- **关窗会回收 Core**：窗口 `closed` 回调无条件回收它对应的 Core。即使开关生效，
+  应用也只是「驻留托盘但 Core 已死」，文档承诺的「盯梢/定时继续触发」和托盘提示
+  文案都不成立。现在常驻下关窗只是收起窗口，渲染进程与 Core 原样保留，从托盘
+  或 Dock 图标恢复时状态不变；未开启、正在退出、托盘图标缺失三种情况仍按普通
+  模式关窗；
+- **托盘「退出」不回收 Core**：它调用 `app.exit(0)`，而该 API 不触发
+  `before-quit`，回收 Core 与终端的清理不会执行。改为 `app.quit()`；
+- **macOS 下窗口收起后点 Dock 图标没有反应**：`activate` 只判断「有没有窗口」，
+  而收起的窗口并未销毁。现在会恢复已收起的窗口。
+
+同根因一并修复：**切换 Core 连接后的重启**也用了 `app.exit(0)`，切换前正在运行的
+本地 Core 同样跳过清理，改为 `app.quit()`。
+
+新增 `tests/js/tray-resident.test.mjs` 并接入 CI：用替身把主进程跑在 vm 里，
+覆盖关窗收起、三种照常关闭的情形、恢复窗口、托盘「退出」与切换后的重启。
+
 ## [2.3.0]
 
 ### 精简安装包（P0：只删开发态文件，不删功能）
